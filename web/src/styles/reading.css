@@ -459,7 +459,7 @@ body:has(.reading-mode) > .tip-bubble {
 }
 
 @media (hover: none) {
-  .reading-turn > svg {
+  .reading-turn:not(:focus-visible) > svg {
     display: none;
   }
 }

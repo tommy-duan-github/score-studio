@@ -1,7 +1,7 @@
 import { t } from '../lib/i18n';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api';
-import { DEFAULT_HEADER, engrave, noteId } from '../lib/verovio';
+import { DEFAULT_HEADER, TOUCH_SLOP, engrave, engravedOnset, noteAtPoint, noteId } from '../lib/verovio';
 import { PartNames } from './PartNames';
 import type { PartOverrides, ScoreDoc } from '../lib/types';
 import { PAGE_BASE_WIDTH, ZOOM_MAX, ZOOM_MIN, clamp, type ViewPrefs } from '../lib/view';
@@ -13,6 +13,8 @@ interface Props {
   onSelect: (ids: number[]) => void;
   quarter: number;
   playing: boolean;
+  /** Show the playhead while paused too (after a seek or a note click). Defaults to `playing`. */
+  cursor?: boolean;
   preview: number[];
   view: ViewPrefs;
   onZoom: (zoom: number) => void;
@@ -26,7 +28,7 @@ interface Props {
 
 interface Rectangle { x: number; y: number; width: number; height: number }
 
-export function Score({ doc, selection, onSelect, quarter, playing, preview, view, onZoom, onSeek, onError, transpose = 0, onEditHeader, onParts }: Props) {
+export function Score({ doc, selection, onSelect, quarter, playing, cursor: showCursor = playing, preview, view, onZoom, onSeek, onError, transpose = 0, onEditHeader, onParts }: Props) {
   const [pages, setPages] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -35,9 +37,13 @@ export function Score({ doc, selection, onSelect, quarter, playing, preview, vie
   const root = useRef<HTMLDivElement>(null);
   const cursor = useRef<HTMLDivElement>(null);
   const scroll = useRef({ top: 0, left: 0 });
-  const drag = useRef<{ x: number; y: number; shift: boolean; rect?: Rectangle } | null>(null);
+  const drag = useRef<{ x: number; y: number; shift: boolean; touch: boolean; moved: boolean; rect?: Rectangle } | null>(null);
   const renderedProject = useRef(doc.id);
   const groups = useRef(new Map<number, SVGGElement[]>());
+  /** Engraved measures in score order (index = doc.measures index); measure numbers can repeat. */
+  const measureGroups = useRef<SVGGElement[]>([]);
+  /** Last followed playhead position and the page last turned to, so auto-scrolling never fights itself. */
+  const followed = useRef<{ quarter: number; page: Element | null; at: number }>({ quarter: Number.NaN, page: null, at: 0 });
   const soundingIds = useRef(new Set<number>());
   const notesById = useMemo(() => new Map(doc.notes.map(note => [note.id, note])), [doc.notes]);
 
@@ -102,9 +108,13 @@ export function Score({ doc, selection, onSelect, quarter, playing, preview, vie
       const id = noteId(group);
       if (id !== undefined) groups.current.set(id, [...groups.current.get(id) ?? [], group]);
     });
-    root.current?.querySelectorAll<SVGGElement>('g.measure').forEach((group, index) => {
+    measureGroups.current = Array.from(root.current?.querySelectorAll<SVGGElement>('g.measure') ?? []);
+    measureGroups.current.forEach((group, index) => {
       group.dataset.measure = String(doc.measures[index]?.number ?? index + 1);
+      group.dataset.index = String(index);
     });
+    // New page elements; keep the followed quarter, so an edit while paused never scrolls back to the playhead.
+    followed.current.page = null;
     if (root.current) {
       root.current.scrollTop = scroll.current.top;
       root.current.scrollLeft = scroll.current.left;
@@ -135,10 +145,13 @@ export function Score({ doc, selection, onSelect, quarter, playing, preview, vie
     }
     soundingIds.current = sounding;
     if (!cursor.current) return;
-    const measure = doc.measures.find(m => quarter >= m.start && quarter < m.start + m.length);
-    const group = measure && canvas.querySelector<SVGGElement>(`g.measure[data-measure="${measure.number}"]`);
-    cursor.current.hidden = !playing || !group;
-    if (!playing || !group || !measure) return;
+    // A seek lands exactly on a measure's first beat; tolerate float error from the seconds round trip.
+    const at = quarter + 1e-6;
+    const index = doc.measures.findIndex(m => at >= m.start && at < m.start + m.length);
+    const measure = doc.measures[index];
+    const group = measureGroups.current[index];
+    cursor.current.hidden = !showCursor || !group;
+    if (!showCursor || !group || !measure) return;
     const box = group.getBoundingClientRect();
     const parent = canvas.getBoundingClientRect();
     // Interpolate between engraved noteheads, so clefs and unequal rhythmic
@@ -150,7 +163,7 @@ export function Score({ doc, selection, onSelect, quarter, playing, preview, vie
     }).sort((a, b) => a.quarter - b.quarter);
     if (!anchors.length) anchors.push({ quarter: measure.start, x: box.left });
     anchors.push({ quarter: measure.start + measure.length, x: box.right });
-    const next = anchors.findIndex(anchor => anchor.quarter > quarter);
+    const next = anchors.findIndex(anchor => anchor.quarter > at);
     const right = anchors[next] ?? anchors[anchors.length - 1];
     const left = anchors[Math.max(0, next - 1)] ?? { quarter: measure.start, x: box.left };
     const fraction = Math.max(0, Math.min(1, (quarter - left.quarter) / (right.quarter - left.quarter || 1)));
@@ -159,14 +172,57 @@ export function Score({ doc, selection, onSelect, quarter, playing, preview, vie
     cursor.current.style.left = `${x + canvas.scrollLeft}px`;
     cursor.current.style.top = `${y + canvas.scrollTop}px`;
     cursor.current.style.height = `${box.height}px`;
-    // Keep the playhead in view: page sideways in side-scroll mode, down in page mode.
-    if (x < 40 || x > canvas.clientWidth - 80) canvas.scrollLeft += x - canvas.clientWidth * 0.3;
-    if (y < 0 || y + box.height > canvas.clientHeight) canvas.scrollTop += y - canvas.clientHeight * 0.25;
-  }, [quarter, playing, doc, pages, view.zoom, view.layout]);
+    // Keep the playhead in view while playing, and once after a seek (not on every re-render while paused).
+    const moved = quarter !== followed.current.quarter;
+    followed.current.quarter = quarter;
+    if (!playing && !moved) return;
+    const paper = group.closest('.paper');
+    const page = paper?.getBoundingClientRect();
+    // Both axes go into one scroll request: a separate scrollTop write would cancel a smooth page turn.
+    let scrollX: number | undefined;
+    let smooth = false;
+    if (paper && page && page.width <= canvas.clientWidth) {
+      // The whole page fits across: turn to the playhead's page when part of it is hidden, centred like the
+      // page-turn snapping does. Never scroll mid-page: a partial scroll snapped to the next page and the
+      // following line (back on this page) scrolled it back again, so pages flashed by on narrow screens.
+      const pageLeft = page.left - parent.left;
+      if (pageLeft < -1 || pageLeft + page.width > canvas.clientWidth + 1) {
+        const now = performance.now();
+        if (followed.current.page !== paper || now - followed.current.at > 1000) {
+          followed.current.page = paper;
+          followed.current.at = now;
+          scrollX = canvas.scrollLeft + pageLeft - (canvas.clientWidth - page.width) / 2;
+          smooth = playing;
+        } else {
+          // A turn is in flight (it carried the vertical target too): any scroll now would cancel it.
+          return;
+        }
+      }
+    } else if (x < 40 || x > canvas.clientWidth - 80) {
+      // Zoomed past the viewport width: follow the playhead itself, but only within its own page, so page
+      // snapping can never land on a neighbouring page and bounce back.
+      scrollX = canvas.scrollLeft + x - canvas.clientWidth * 0.3;
+      if (page) {
+        const start = canvas.scrollLeft + page.left - parent.left;
+        scrollX = clamp(scrollX, start, start + page.width - canvas.clientWidth);
+      }
+    }
+    // Reading mode reserves the bottom (scroll-padding) for its playback bar.
+    const inset = parseFloat(getComputedStyle(canvas).scrollPaddingBottom) || 0;
+    const top = y < 0 || y + box.height > canvas.clientHeight - inset
+      ? clamp(canvas.scrollTop + y - canvas.clientHeight * 0.25, 0, canvas.scrollHeight - canvas.clientHeight) : undefined;
+    if (scrollX !== undefined && Math.abs(scrollX - canvas.scrollLeft) < 1) scrollX = undefined;
+    const vertical = top !== undefined && Math.abs(top - canvas.scrollTop) >= 1 ? top : undefined;
+    if (scrollX !== undefined || vertical !== undefined) {
+      canvas.scrollTo({ left: scrollX ?? canvas.scrollLeft, top: vertical ?? canvas.scrollTop, behavior: smooth ? 'smooth' : 'auto' });
+    }
+  }, [quarter, playing, showCursor, doc, pages, view.zoom, view.layout]);
 
-  function click(element: Element | null, shift: boolean, measureSelect: boolean) {
+  function click(element: Element | null, shift: boolean, measureSelect: boolean, x: number, y: number, touch: boolean) {
     if (!element) return;
-    const group = element.closest('g.note');
+    // Fingers are bigger than noteheads: a touch or pen tap picks the nearest note within reach.
+    const group = element.closest('g.note') ?? (touch && root.current && !element.closest('.mNum, .pgHead')
+      ? noteAtPoint(root.current, x, y, TOUCH_SLOP) : null);
     const bar = element.closest<SVGGElement>('g.measure');
     const numberLabel = element.closest('.mNum');
     if (element.closest('.pgHead') && onEditHeader) {
@@ -185,8 +241,9 @@ export function Score({ doc, selection, onSelect, quarter, playing, preview, vie
       return;
     }
     onSelect(shift ? Array.from(new Set([...selection, id])) : [id]);
-    const note = doc.notes.find(note => note.id === id);
-    if (note && !playing) onSeek(note.on);
+    // Clicking a note moves the playhead (and the seek bar) to it, while playing too.
+    const note = notesById.get(id);
+    if (note && group) onSeek(engravedOnset(group, note.on, doc.measures));
   }
 
   return <div className={`score-canvas layout-${view.layout}`} ref={root} data-project-id={doc.id} aria-label={t("Score pages")} tabIndex={-1}
@@ -211,12 +268,20 @@ export function Score({ doc, selection, onSelect, quarter, playing, preview, vie
     onPointerDown={event => {
       if (event.button !== 0 || (event.target as Element).closest('button, input, .inline-name, g.label')) return;
       event.currentTarget.focus({ preventScroll: true });
-      drag.current = { x: event.clientX, y: event.clientY, shift: event.shiftKey };
+      drag.current = { x: event.clientX, y: event.clientY, shift: event.shiftKey, touch: event.pointerType !== 'mouse', moved: false };
       event.currentTarget.setPointerCapture(event.pointerId);
     }}
     onPointerMove={event => {
       const start = drag.current;
-      if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) < 5) return;
+      if (!start) return;
+      const distance = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+      // Touch and pen never draw a selection rectangle: a small slip stays a tap, and a swipe the browser does
+      // not pan (sideways in the vertical layout) is a gesture, not a tap.
+      if (start.touch) {
+        if (distance > 10) start.moved = true;
+        return;
+      }
+      if (distance < 5) return;
       start.rect = {
         x: Math.min(start.x, event.clientX), y: Math.min(start.y, event.clientY),
         width: Math.abs(event.clientX - start.x), height: Math.abs(event.clientY - start.y),
@@ -228,8 +293,10 @@ export function Score({ doc, selection, onSelect, quarter, playing, preview, vie
       drag.current = null;
       if (!start) return;
       if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+      if (start.moved) return;
       if (!start.rect) {
-        click(document.elementFromPoint(event.clientX, event.clientY), event.shiftKey, event.ctrlKey || event.metaKey);
+        click(document.elementFromPoint(event.clientX, event.clientY), event.shiftKey, event.ctrlKey || event.metaKey,
+          event.clientX, event.clientY, start.touch);
         return;
       }
       const rect = start.rect;

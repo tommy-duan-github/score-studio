@@ -2,11 +2,12 @@ import { t } from '../lib/i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDownUp, ArrowLeftRight, BookOpen, Check, ChevronLeft, ChevronRight, Gauge, Minimize2, Minus, MoreHorizontal, Pause, Play, Plus } from 'lucide-react';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, MouseEvent } from 'react';
 import { useClearGlass } from '../hooks/useLens';
 import type { ScoreDoc } from '../lib/types';
 import type { Playback } from '../hooks/usePlayback';
 import { PAGE_ASPECT, PAGE_BASE_WIDTH, ZOOM_MAX, ZOOM_MIN, clamp, type ViewPrefs } from '../lib/view';
+import { engravedOnset, noteAtPoint, noteId } from '../lib/verovio';
 import { InfoTip, Popover, Segmented } from './Controls';
 import { Score } from './Score';
 import '../styles/reading.css';
@@ -118,6 +119,24 @@ export function ReadingMode({ doc, playback, view, onExit, onError }: {
   }, []);
   const latest = useRef({ playback, onExit });
   latest.current = { playback, onExit };
+  /**
+   * The tap zones cover two thirds of the page: a tap on a note moves the playhead there instead of turning.
+   * Only a tap on the note itself counts (no touch slop): elsewhere in the zone, including near notes, turns.
+   */
+  const press = useRef<{ x: number; y: number } | null>(null);
+  const tap = (event: MouseEvent<HTMLButtonElement>, direction: 1 | -1) => {
+    const start = press.current;
+    press.current = null;
+    // A drag (pen or mouse) that ends in the zone it started in is a gesture, not a tap.
+    if (event.detail > 0 && start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) return;
+    const canvas = root.current?.querySelector('.score-canvas');
+    // detail 0: keyboard activation, which has no point on the page.
+    const group = canvas && event.detail > 0 ? noteAtPoint(canvas, event.clientX, event.clientY, 2) : null;
+    const id = group ? noteId(group) : undefined;
+    const note = id === undefined ? undefined : doc.notes.find(item => item.id === id);
+    if (note && group) playback.seekQuarter(engravedOnset(group, note.on, doc.measures));
+    else turn(direction);
+  };
   // Shared across StrictMode effect replays, so a pending request is only made once.
   const fullscreen = useRef({ mounted: false, owned: false, pending: null as Promise<void> | null });
   const onZoom = useCallback((value: number) => {
@@ -205,11 +224,11 @@ export function ReadingMode({ doc, playback, view, onExit, onError }: {
   return createPortal(<div ref={root} className={`reading-mode flow-${flow}`} role="dialog" aria-modal="true" aria-label={t("Reading mode")}
     style={{ '--reading-page': `${pageWidth}px` } as CSSProperties}>
     <Score doc={doc} selection={[]} onSelect={() => {}} preview={[]} quarter={playback.quarter} playing={playback.playing}
-      view={{ ...view, layout: flow === 'vertical' ? 'pages' : 'strip', zoom }} onZoom={onZoom} onSeek={playback.seekQuarter} onError={onError}
+      cursor={playback.playing || playback.cued} view={{ ...view, layout: flow === 'vertical' ? 'pages' : 'strip', zoom }} onZoom={onZoom} onSeek={playback.seekQuarter} onError={onError}
       transpose={playback.transpose} />
     {flow === 'flip' && <>
-      <button type="button" className="reading-turn previous" aria-label={t("Previous page")} onClick={() => turn(-1)}><ChevronLeft size={22} /></button>
-      <button type="button" className="reading-turn next" aria-label={t("Next page")} onClick={() => turn(1)}><ChevronRight size={22} /></button>
+      <button type="button" className="reading-turn previous" aria-label={t("Previous page")} onPointerDown={event => { press.current = { x: event.clientX, y: event.clientY }; }} onClick={event => tap(event, -1)}><ChevronLeft size={22} /></button>
+      <button type="button" className="reading-turn next" aria-label={t("Next page")} onPointerDown={event => { press.current = { x: event.clientX, y: event.clientY }; }} onClick={event => tap(event, 1)}><ChevronRight size={22} /></button>
     </>}
     <div ref={bar} className="reading-transport glass glass-pill clear" role="group" aria-label={t("Reading playback controls")}>
       <button type="button" className="button primary play-button" aria-label={playback.playing || playback.loading ? t("Pause") : t("Play")}

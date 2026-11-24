@@ -132,7 +132,7 @@ export default function App() {
             </div>
             {preview.length > 0 && <div className="preview-banner"><span>{t("Preview ·")} {t("{0} notes", [preview.length])}</span><button className="text-button" onClick={() => setPreview([])}>{t("Dismiss")}</button></div>}
             <Score doc={doc} selection={selected} onSelect={setSelected} quarter={playback.quarter} playing={playback.playing}
-              preview={preview} view={view} onZoom={setZoom} onSeek={playback.seekQuarter} onError={error}
+              cursor={playback.playing || playback.cued} preview={preview} view={view} onZoom={setZoom} onSeek={playback.seekQuarter} onError={error}
               onEditHeader={() => setHeaderOpen(true)} onParts={studio.setParts} />
             <footer className="score-status"><span>{selected.length ? t("{0} notes selected", [selected.length]) : t("No selection")}</span>
               <InfoTip label={t("score selection")}>{t("Click a note, Shift-click to add notes, or drag to select a passage. Ctrl/⌘-click or click a bar number selects a measure; Esc clears selection and preview.")}</InfoTip>

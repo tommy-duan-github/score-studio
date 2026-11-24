@@ -10,6 +10,10 @@ export function usePlayback(doc: ScoreDoc | null, onError: (message: string) => 
   const [seconds, setSeconds] = useState(0);
   const [speed, updateSpeed] = useState(1);
   const [transpose, updateTranspose] = useState(0);
+  /** A position was chosen (seek, note click or play): the score shows the playhead while paused too. */
+  const [cued, setCued] = useState(false);
+  /** The exact quarter of the last seekQuarter, so the seconds round trip cannot land in the previous bar. */
+  const [exact, setExact] = useState<{ seconds: number; quarter: number } | null>(null);
   const generation = useRef(0);
   const frame = useRef(0);
   const position = useRef(0);
@@ -61,6 +65,8 @@ export function usePlayback(doc: ScoreDoc | null, onError: (message: string) => 
   useEffect(() => {
     stop();
     updatePosition(0);
+    setCued(false);
+    setExact(null);
     settings.current.source = doc?.meta.has_audio ? 'audio' : 'synth';
     setSource(settings.current.source);
   }, [doc?.id]);
@@ -73,6 +79,7 @@ export function usePlayback(doc: ScoreDoc | null, onError: (message: string) => 
     if (!doc || !engine.current) return;
     stop();
     updatePosition(from);
+    setCued(true);
     const token = ++generation.current;
     const source = settings.current.source;
     const duration = toSeconds(doc, source, endQuarter);
@@ -93,6 +100,7 @@ export function usePlayback(doc: ScoreDoc | null, onError: (message: string) => 
         if (now >= duration || (source === 'audio' && engine.current?.audio.ended)) {
           stop();
           updatePosition(0);
+          setCued(false);
           return;
         }
         if (performance.now() - lastPaint >= 30) {
@@ -119,18 +127,24 @@ export function usePlayback(doc: ScoreDoc | null, onError: (message: string) => 
     const resume = !!clock.current || pending.current;
     stop();
     const next = Math.max(0, Math.min(duration, value));
+    setExact(null);
     updatePosition(next);
+    setCued(true);
     if (resume) void play(next);
+    return next;
   }
 
   function changeSource(next: PlaybackSource) {
     if (!doc || next === settings.current.source || (next === 'audio' && !doc.meta.has_audio)) return;
-    const quarter = toQuarter(doc, settings.current.source, currentPosition());
+    const now = currentPosition();
+    // Keep a note cue exact across the switch (its seconds may be clamped, e.g. to 0 before the audio starts).
+    const quarter = exact?.seconds === now ? exact.quarter : toQuarter(doc, settings.current.source, now);
     const resume = !!clock.current || pending.current;
     stop();
     settings.current.source = next;
     setSource(next);
     const from = toSeconds(doc, next, quarter);
+    setExact({ seconds: from, quarter });
     updatePosition(from);
     if (resume) void play(from);
   }
@@ -160,11 +174,13 @@ export function usePlayback(doc: ScoreDoc | null, onError: (message: string) => 
   }
 
   return {
-    source, changeSource, playing, loading, seconds, duration, speed, setSpeed, transpose, setTranspose,
-    quarter: doc ? toQuarter(doc, source, seconds) : 0,
-    seek,
+    source, changeSource, playing, loading, seconds, duration, speed, setSpeed, transpose, setTranspose, cued,
+    quarter: !doc ? 0 : exact?.seconds === seconds ? exact.quarter : toQuarter(doc, source, seconds),
+    seek: (value: number) => void seek(value),
     seekQuarter: (quarter: number) => {
-      if (doc) seek(toSeconds(doc, source, quarter));
+      if (!doc) return;
+      const seconds = seek(toSeconds(doc, source, quarter));
+      setExact({ seconds, quarter });
     },
     toggle: () => clock.current || pending.current ? stop() : void play(position.current >= duration ? 0 : position.current),
   };

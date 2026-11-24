@@ -1,5 +1,5 @@
 # Score Studio — piano audio/MIDI -> editable score. CPU-only image (linux/amd64).
-#   docker build -t score-studio:1.2.0 .
+#   docker build -t score-studio:1.2.1 .
 # DuET (code + weights) and Transkun are downloaded during the build; nothing model-related lives in the repo.
 
 # ---------------------------------------------------------------- web UI
@@ -17,7 +17,7 @@ RUN npm run build
 FROM python:3.12-slim-bookworm
 LABEL org.opencontainers.image.title="Score Studio" \
       org.opencontainers.image.description="Piano audio/MIDI to an editable score (Transkun v2 + DuET), with MCP for AI agents" \
-      org.opencontainers.image.version="1.2.0" \
+      org.opencontainers.image.version="1.2.1" \
       org.opencontainers.image.licenses="MIT code; DuET weights CC BY-NC 4.0 (non-commercial)"
 
 ARG TORCH_VERSION=2.11.0

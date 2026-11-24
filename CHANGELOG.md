@@ -3,6 +3,15 @@
 Release notes per version; `tools/release.py` copies the current version's section into the release folder
 as `CHANGES.md`.
 
+## 1.2.1
+
+- **Reading mode:** during playback, pages no longer flash to the next page and back at the end of a line on
+  phones and tablets (tap-to-turn and sideways scroll). The view turns a whole page once the playhead reaches it.
+- **Click a note to move the playhead:** clicking or tapping a note moves the playhead and the seek bar to that
+  note, while playing too (before, only while paused, and the playhead stayed hidden). In tap-to-turn mode a tap on
+  a note moves the playhead instead of turning the page; taps elsewhere still turn. On touch screens a tap picks
+  the nearest note within a fingertip, and a small slip no longer turns the tap into a drag-select.
+
 ## 1.2.0
 
 - **Multiple instruments (beta):** after you drop a file, choose *Piano* or *Multiple instruments*. Multiple
