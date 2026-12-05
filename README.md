@@ -1,6 +1,6 @@
 # Score Studio
 
-Turn piano **audio** or **MIDI** into a readable, editable piano score in your browser.
+Turn piano or multi-instrument **audio** and **MIDI** into readable, editable sheet music—in your browser or as a portable Windows desktop app.
 
 ![Score Studio](docs/screenshots/studio-light.png)
 
@@ -11,19 +11,16 @@ Turn piano **audio** or **MIDI** into a readable, editable piano score in your b
 </details>
 
 ```
-audio ─► Transkun v2 (notes) ─┐
-MIDI  ────────────────────────┴─► DuET (rhythm, bars, hands, key) ─► engraver (1–4 voices/staff) ─► MusicXML ─► editor
+audio ─► Transkun v2 (piano) / YourMT3+ (multi-instrument) ─┐
+MIDI  ──────────────────────────────────────────────────────┴─► DuET (rhythm, bars, hands, key) ─► engraver (1–4 voices/staff) ─► MusicXML ─► editor
 ```
 
-- **Transcribe** mp3/wav/flac/m4a/ogg or MIDI. Runs on CPU, or an NVIDIA GPU when available.
-- **Edit** by clicking notes: hand, voice (1–4), duration, spelling, transpose, delete. Includes undo/redo and a review
-  list of uncertain spots.
-- **Play** the original audio or the score, with a following cursor. Full-screen reading mode turns pages by
-  vertical scroll, sideways scroll or tap-to-turn (one page at a time).
-- **Export** the score (MusicXML, MIDI, Print / PDF) or audio (rendered .wav, original audio).
-- **Assistant** (optional): DeepSeek proposes structured edits for the bars you select. You preview them before
-  applying.
-- **MCP** endpoint so AI agents can transcribe, read, edit and export scores.
+- **Transcribe** `.mp3`, `.wav`, `.flac`, `.m4a`, `.ogg`, or MIDI on CPU or an NVIDIA GPU. Choose **Piano** or **Multiple instruments** (beta, one part per instrument via YourMT3+).
+- **Edit** directly on the score: change hand, voice (1–4), duration, spelling, pitch, or part instrument, delete notes, undo/redo, and work through the **Review** list of uncertain spots.
+- **Play & read** the original recording or the score synth (using bundled Salamander Grand Piano samples) with a following playhead—click any note to jump there. Full-screen **Read** mode supports vertical scroll, sideways scroll, and tap-to-turn pages.
+- **Export** scores (MusicXML, MIDI, Print / PDF) or audio (rendered `.wav`, original audio).
+- **Assistant** (optional): connect DeepSeek to propose structured, previewable edits for selected measures.
+- **MCP** endpoint so AI agents can transcribe, read, edit, and export scores.
 
 ## Quick start (Docker)
 
@@ -33,44 +30,21 @@ cd score-studio
 docker compose up -d --build
 ```
 
-Open <http://localhost:19287>. The first build downloads PyTorch (CPU), DuET and its weights, and Transkun, so it takes
-a while. After that the container transcribes offline. See [docs/DOCKER.md](docs/DOCKER.md) for options: password,
-CPU limits, MCP and environment variables.
+Open <http://localhost:19287>. The first build downloads PyTorch (CPU), DuET and its weights, and Transkun, so it takes a few minutes. Once built, transcription runs offline. See [docs/DOCKER.md](docs/DOCKER.md) for password protection, CPU limits, MCP setup, and environment variables.
 
 ## Windows desktop app (portable)
 
-`release/score-studio-<version>-windows/` is a self-contained folder: double-click **ScoreStudio.exe**. It opens a
-native window (Edge WebView2) with the same app, uses the NVIDIA GPU when present, and keeps projects in its own
-`data` folder. Nothing is installed. Model files are not included: on first start the app offers a one-click download
-from Hugging Face (DuET, plus YourMT3+ for multiple instruments) into its `models` folder; after that it works offline.
-**Settings › Storage** (desktop and Docker) lists the models and the space used by projects, models and the app, and
-deletes projects in bulk.
+The portable Windows release (`release/score-studio-<version>-windows/`) requires no installation:
 
-Build it from a working development setup (below, plus the optional multi-instrument setup):
+1. Double-click **ScoreStudio.exe** to open the app in a native window (Edge WebView2).
+2. On first launch, download the models from Hugging Face with one click (DuET for piano, plus YourMT3+ for multi-instrument mode) into the local `models` folder; after that, the app runs offline.
+3. All projects and settings stay inside the folder's own `data` directory, and NVIDIA GPUs are used automatically when available (optional CUDA acceleration can also be downloaded in **Settings › Storage**).
 
-```bash
-npm --prefix web run build
-.venv/Scripts/python desktop/build.py            # --with-models for an offline build, --no-mt3, --zip
-```
-
-`desktop/build.py` copies the standalone Python behind `.venv`, its packages (+ pywebview), the DuET weights,
-YourMT3+ and ffmpeg, and compiles the small `ScoreStudio.exe` launcher (`desktop/launcher.cs`) with the C# compiler
-built into Windows. In development, `.venv/Scripts/python desktop/main.py` runs the desktop window directly
-(`pip install pywebview` first).
-
-## Releases
-
-`python tools/release.py` builds both release folders for the version in `backend/app/__init__.py`:
-`release/score-studio-<version>/` (Docker image tarball with YourMT3+, `docker-compose.yml`, NAS README, `CHANGES.md`,
-`HERMES.md`, `SHA256SUMS`) and the Windows portable folder above. `--docker` or `--windows` builds one;
-`--docker --docs-only` rewrites the docs without rebuilding the image. Everything comes from tracked files:
-`packaging/docker/` (README template, Hermes notes), `docker-compose.yml` and the version's section of
-[CHANGELOG.md](CHANGELOG.md). `release/` itself is build output and can be deleted.
+Use **Settings › Storage** (available in both desktop and Docker) to inspect disk usage, manage model downloads, and bulk-delete projects.
 
 ## Run locally
 
-**Requirements:** Python 3.11+ (3.12 recommended), Node.js 20.19+, Git, and [FFmpeg](https://ffmpeg.org/) on `PATH`
-for audio input. Use an NVIDIA GPU with CUDA if you have one (optional).
+**Requirements:** Python 3.11+ (3.12 recommended), Node.js 20.19+, Git, and [FFmpeg](https://ffmpeg.org/) on `PATH` for audio input. An NVIDIA GPU with CUDA is optional but speeds up audio transcription.
 
 ```bash
 git clone https://github.com/tommy-duan-github/score-studio.git
@@ -95,47 +69,61 @@ npm --prefix web run build
 python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
 ```
 
-Open <http://127.0.0.1:8000>. On Windows, after setup, `start.bat` and `stop.bat` do steps 3–4 for you.
+Open <http://127.0.0.1:8000>. On Windows, after initial setup, `start.bat` and `stop.bat` handle building (if needed) and starting/stopping the server.
 
-**Models are not stored in this repo.** The Transkun v2 checkpoint comes with its pip package. The DuET weights
-(`Wayne42/DuET` on Hugging Face) download automatically the first time you transcribe, and are cached in
-`~/.cache/huggingface`.
-
-**Multi-instrument (experimental):** an optional YourMT3+ setup adds a *Multi-instrument* mode that writes one part
-per instrument (e.g. violin + piano). See [docs/MULTI_INSTRUMENT.md](docs/MULTI_INSTRUMENT.md).
-
-**Development:** run the backend with `--reload`, then run `npm --prefix web run dev` (http://localhost:5173, which proxies
-`/api` to port 8000). `npm --prefix web run dev:mock` runs the UI with a built-in demo score and no backend.
-`npm --prefix web run test:smoke` runs the Playwright tests (they need Chrome installed).
+- **Model caching:** Model weights are not stored in this repository. The Transkun v2 checkpoint comes with its pip package, while DuET weights (`Wayne42/DuET` on Hugging Face) download automatically on first transcription and cache in `~/.cache/huggingface`.
+- **Multi-instrument (experimental):** An optional YourMT3+ setup enables *Multiple instruments* mode with one part per detected instrument (e.g., Violin + Piano). See [docs/MULTI_INSTRUMENT.md](docs/MULTI_INSTRUMENT.md).
 
 ## Usage
 
-1. Drop an audio or MIDI file on **New transcription** and choose *Piano* or *Multiple instruments*. MIDI takes about 1–3 minutes. Audio takes several minutes per
-   minute of music on CPU, and is much faster on GPU.
-2. Click a note to edit it in the **Note** panel. Shift-click or drag to select several notes. Click a bar number to
-   select a measure. Keyboard shortcuts: `R`/`L` sets the hand, `1`–`4` sets the voice, arrows transpose, `Del` deletes,
-   `Space` plays.
-3. Work through the **Review** tab: it lists the engraver's uncertain spots (key, voices, meter).
-4. The **Engraving** tab controls voices per staff (1–4), hand span, and automatic keys and spelling.
-5. **Export** is grouped into Score (MusicXML, MIDI, Print / PDF) and Audio (rendered .wav, original audio).
-6. **Read** (score toolbar) opens full-screen reading mode. Its liquid-glass bar has play/pause, original audio vs
-   synth, speed, transpose and a page-turning menu: *Vertical scroll*, *Sideways scroll* or *Tap to turn pages*
-   (tap the right side for the next page, the left side to go back; arrow keys, Page Up/Down and swipes work too).
-   The choice is remembered.
+1. **Transcribe:** Drop an audio or MIDI file onto **New transcription** and choose *Piano* or *Multiple instruments*. MIDI typically takes 1–3 minutes; audio takes several minutes per minute of music on CPU and is much faster on GPU.
+2. **Edit:** Click a note to edit it in the **Note** panel (or click to move the playhead there). Shift-click or drag to select multiple notes, and click a bar number to select a measure.
+   - Shortcuts: `R`/`L` sets the hand, `1`–`4` sets the voice, `↑`/`↓` transposes (`Shift` + arrows for octaves), `Del` deletes, and `Space` plays/pauses.
+3. **Review & engrave:** Work through the **Review** tab for the engraver's uncertain spots (key, voices, meter), and adjust voices per staff (1–4), hand span, and automatic keys/spelling in the **Engraving** tab.
+4. **Read:** Click **Read** in the score toolbar for full-screen reading mode. Its liquid-glass bar provides playback, original audio vs. synth, speed, transpose, and page turning (*Vertical scroll*, *Sideways scroll*, or *Tap to turn pages*—tap left/right, swipe, or use arrow/Page keys). Your choice is remembered.
+5. **Export:** Download **Score** formats (MusicXML, MIDI, Print / PDF) or **Audio** (rendered `.wav`, original audio).
 
-**Settings** (bottom left of the library) holds the app-wide options: General (theme, language English / 简体中文),
-Performance (CPU/GPU), Storage (disk use, model downloads, bulk project delete) and About.
+- **Settings:** Open **Settings** at the bottom left of the sidebar for **General** (theme, English / 简体中文), **Performance** (CPU/GPU limits), **Storage** (disk usage, model downloads, bulk project delete), and **About**.
+- **Assistant:** Open **Assistant → setup** and paste a [DeepSeek](https://platform.deepseek.com/) API key, or set `DEEPSEEK_API_KEY`. The key is stored only in your local `data/config.json` (git-ignored).
+- **Data & docs:** Projects live in `data/projects/<id>/` (delete a folder to remove a project). See [docs/API.md](docs/API.md) for the HTTP API and [RESEARCH.md](RESEARCH.md) for background notes.
 
-**Assistant:** open **Assistant → setup** and paste a [DeepSeek](https://platform.deepseek.com/) API key, or set
-`DEEPSEEK_API_KEY`. The key is stored only in your local `data/config.json`, which is git-ignored.
+## Development and releases
 
-Projects are saved in `data/projects/<id>/`. Delete a folder to remove that project. The HTTP API is documented in
-[docs/API.md](docs/API.md), and the background research is in [RESEARCH.md](RESEARCH.md).
+### Local development
+
+Run the backend with `--reload`, then start the Vite dev server (`http://localhost:5173`, proxying `/api` to port `8000`):
+
+```bash
+npm --prefix web run dev
+```
+
+- `npm --prefix web run dev:mock` runs the UI against a built-in demo score with no backend required.
+- `npm --prefix web run test:smoke` runs the Playwright smoke tests (requires Chrome installed).
+- `.venv/Scripts/python desktop/main.py` launches the native desktop window directly in development (`pip install pywebview` first).
+
+### Building the Windows desktop app
+
+From a working local setup (plus the optional multi-instrument environment if desired):
+
+```bash
+npm --prefix web run build
+.venv/Scripts/python desktop/build.py            # flags: --with-models (offline), --no-mt3, --zip
+```
+
+`desktop/build.py` bundles the standalone Python behind `.venv`, its packages (with `pywebview`), DuET weights, YourMT3+, and `ffmpeg`, and compiles the `ScoreStudio.exe` launcher (`desktop/launcher.cs`) using Windows' built-in C# compiler.
+
+### Release bundles
+
+`python tools/release.py` builds both distribution folders for the version defined in `backend/app/__init__.py`:
+
+- `release/score-studio-<version>/` — Docker image tarball (with YourMT3+), `docker-compose.yml`, NAS `README.md`, `CHANGES.md`, `HERMES.md`, and `SHA256SUMS`.
+- `release/score-studio-<version>-windows/` — Portable Windows desktop folder.
+
+Pass `--docker` or `--windows` to build only one, or `--docker --docs-only` to regenerate the Docker release docs without rebuilding the image. All release inputs come from tracked files (`packaging/docker/`, `docker-compose.yml`, and the matching section of [CHANGELOG.md](CHANGELOG.md)); `release/` itself is build output and can be deleted safely.
 
 ## Dependencies and licenses
 
-Score Studio's own code is released under the [MIT License](LICENSE). Its dependencies are downloaded at install or
-build time and keep their own licenses:
+Score Studio's own code is released under the [MIT License](LICENSE). Third-party dependencies are downloaded at install or build time and retain their own licenses:
 
 | Component | Used for | License |
 |---|---|---|
@@ -149,8 +137,7 @@ build time and keep their own licenses:
 | [React](https://react.dev/), [Tone.js](https://tonejs.github.io/), [@tonejs/midi](https://github.com/Tonejs/Midi) | UI, playback | MIT |
 | [Lucide](https://lucide.dev/) | icons | ISC |
 | [Rubik](https://github.com/googlefonts/rubik) font | UI font | SIL OFL 1.1 |
-| [Salamander Grand Piano](https://tonejs.github.io/audio/salamander/) samples (fetched at runtime) | score playback | CC BY 3.0 |
+| [Salamander Grand Piano](https://tonejs.github.io/audio/salamander/) samples (bundled) | score playback | CC BY 3.0 |
 | [FFmpeg](https://ffmpeg.org/) | audio decoding | LGPL/GPL (depending on build) |
 
-Because the DuET weights are **non-commercial**, transcription with this tool is for personal and research use only.
-See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for details.
+Because the DuET weights are **non-commercial**, transcription with this tool is for personal and research use only. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for details.
